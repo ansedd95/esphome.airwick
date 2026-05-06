@@ -1,0 +1,118 @@
+substitutions:
+  start_position: "0"       # steps – start position
+  end_position: "-3000"     # steps – end position (negative = reverse, positive = forward)
+  trigger_hold_ms: "5"      # ms to hold at end position before returning
+  sweep_speed: "800"        # steps per second – lower = more torque on 28BYJ-48
+
+esphome:
+  name: airwick-1
+  friendly_name: airwick-1
+
+esp32:
+  board: esp32-c3-devkitm-1
+  framework:
+    type: esp-idf
+
+logger:
+
+api:
+  encryption:
+    key: !secret airwick-1-api-encryption-key
+
+ota:
+  - platform: esphome
+    password: !secret airwick-1-ota-password
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  ap:
+    ssid: "airwick-1 Fallback Hotspot"
+    password: "9Twp0kPqVPks"
+
+captive_portal:
+
+# ── Stepper ───────────────────────────────────────────────────────────────────
+stepper:
+  - platform: uln2003
+    id: my_stepper
+    pin_a: GPIO0
+    pin_b: GPIO1
+    pin_c: GPIO2
+    pin_d: GPIO3
+    max_speed: ${sweep_speed} steps/s
+    sleep_when_done: true
+    step_mode: HALF_STEP
+
+# ── Physical button ───────────────────────────────────────────────────────────
+binary_sensor:
+  - platform: gpio
+    pin:
+      number: GPIO4
+      mode: INPUT_PULLUP
+    id: physical_button
+    name: "Physical Trigger Button"
+    filters:
+      - delayed_on: 20ms
+    on_press:
+      - script.execute: run_trigger_sequence
+
+# ── Globals ───────────────────────────────────────────────────────────────────
+globals:
+  - id: g_start_position
+    type: int
+    initial_value: "${start_position}"
+
+  - id: g_end_position
+    type: int
+    initial_value: "${end_position}"
+
+  - id: g_trigger_hold_ms
+    type: int
+    initial_value: "${trigger_hold_ms}"
+
+# ── Scripts ───────────────────────────────────────────────────────────────────
+script:
+  - id: run_trigger_sequence
+    mode: single
+    then:
+      - logger.log: "Trigger received – moving to end position"
+      - stepper.set_target:
+          id: my_stepper
+          target: !lambda return id(g_end_position);
+      - wait_until:
+          condition:
+            lambda: return id(my_stepper).current_position == id(my_stepper).target_position;
+      - delay: !lambda return id(g_trigger_hold_ms);
+      - logger.log: "Returning to start position"
+      - stepper.set_target:
+          id: my_stepper
+          target: !lambda return id(g_start_position);
+      - wait_until:
+          condition:
+            lambda: return id(my_stepper).current_position == id(my_stepper).target_position;
+      - logger.log: "Back at start position"
+
+# ── HA-exposed controls ───────────────────────────────────────────────────────
+button:
+  - platform: template
+    name: "Trigger Sequence"
+    id: btn_trigger
+    on_press:
+      - script.execute: run_trigger_sequence
+
+  - platform: template
+    name: "Pull"
+    id: btn_jog_forward
+    on_press:
+      - stepper.set_target:
+          id: my_stepper
+          target: !lambda return id(my_stepper).current_position + 100;
+
+  - platform: template
+    name: "Push"
+    id: btn_jog_reverse
+    on_press:
+      - stepper.set_target:
+          id: my_stepper
+          target: !lambda return id(my_stepper).current_position - 100;
